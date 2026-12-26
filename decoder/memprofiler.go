@@ -260,33 +260,30 @@ const (
     nullTerminator = 1
 )
 
+// isDecimalInt64 avoids converting obvious non-integers to strings.
+// ParseInt accepts an optional sign and arbitrarily many leading zeros.
+func isDecimalInt64(value []byte) bool {
+	digits := value
+	if len(digits) > 0 && (digits[0] == '+' || digits[0] == '-') {
+		digits = digits[1:]
+	}
+	if len(digits) == 0 || digits[0] < '0' || digits[0] > '9' {
+		return false
+	}
+	if len(digits) > 19 && digits[0] != '0' {
+		return false
+	}
+	_, err := strconv.ParseInt(string(value), 10, 64)
+	return err == nil
+}
+
 // SizeofString get memory use of a string
 // https://github.com/antirez/redis/blob/unstable/src/sds.h
 func (m *MemProfiler) SizeofString(bytes []byte) uint64 {
-    // 先计算长度，不依赖转换后的 str
-    size := uint64(len(bytes))
-
-	str := string(bytes)  //string(bytes) 会发生一次完整的内存拷贝（分配新内存，复制数据）,strconv.ParseInt只接受字符串参数，暂时先这样
-	_, err := strconv.ParseInt(str, 10, 64)
-	if err == nil {
-		// REDIS_SHARED_INTEGERS
+	if isDecimalInt64(bytes) {
 		return 0
 	}
-
-	/*
-	num, err := strconv.ParseInt(str, 10, 64)
-	if err == nil {
-		// 判断是否为共享整数，共享整数范围的上限（如 Redis 中默认是 10000，即 0~9999 的整数会被共享）
-		if num < redisSharedInterges  {
-			return 0
-		} else {
-			//# the integer is part of the robj, no extra memory
-			// 2026-7-27 记：
-			// 对于大于等于 10000 的数字：每个数字会作为一个独立的 redisObject 存储，其 ptr 指针直接指向整数值，值本身占用 8 个字
-			// 返回8，在redis7.0之前的版本，和 memory usage 算出的相等，但是 redis7.4下，又高于了memory usage
-			return 0
-		}
-	} */
+	size := uint64(len(bytes))
 
 	// 以下是字符串处理,总分配内存字节数 = 头部大小 (Header) + alloc (buf容量) + 1 (末尾的 '\0')
 	if size < 32 { // 2^5
@@ -306,12 +303,7 @@ func (m *MemProfiler) SizeofString(bytes []byte) uint64 {
 
 // ElemLen get length of a element
 func (m *MemProfiler) ElemLen(element []byte) uint64 {
-	MaxInt64 := int64(1<<63 - 1)
-	MinInt64 := int64(-1 << 63)
-	if num, err := strconv.ParseInt(string(element), 10, 64); err == nil {
-		if num < MinInt64 || num > MaxInt64 {
-			return 16
-		}
+	if isDecimalInt64(element) {
 		return 8
 	}
 	return uint64(len(element))
